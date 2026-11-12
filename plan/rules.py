@@ -229,6 +229,15 @@ def _run_rule(rule: dict, event_type: str, payload: dict) -> dict:
     }
 
 
+_listeners = []
+
+
+def add_listener(fn):
+    """Call fn(event_type, payload) on every emit (Blueprint 'On Waypoint Event' graphs use this)."""
+    if fn not in _listeners:
+        _listeners.append(fn)
+
+
 def emit(event_type: str, payload: dict | None = None) -> list:
     """Fire event_type; run all enabled matching rules.
 
@@ -241,6 +250,11 @@ def emit(event_type: str, payload: dict | None = None) -> list:
         return []
     if payload is None:
         payload = {}
+    for listener in list(_listeners):
+        try:
+            listener(event_type, payload)
+        except Exception as exc:
+            print(f"[rules] listener {getattr(listener, '__name__', listener)} failed: {exc}")
     summaries = []
     _emit_depth.n = depth + 1
     try:

@@ -48,7 +48,7 @@ if _PLAN_ENV_PATH.exists() and _PLAN_ENV_PATH.resolve() != _ENV_PATH.resolve():
 
 import numpy as np
 from docx import Document
-from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session
+from flask import Flask, Response, has_request_context, jsonify, redirect, request, send_from_directory, session
 from pypdf import PdfReader
 from scipy.interpolate import griddata
 import requests
@@ -1860,6 +1860,115 @@ def _python_to_workflow_graph(code):
     return {"nodes": nodes, "edges": edges, "variables": variables, "functions": functions}, unmapped
 
 
+# --- Blueprint <-> Waypoint wiring ---------------------------------------------------------
+# Every agent tool becomes a palette node ("WP: Add Contact", "WP: Screen Time Spent", ...), so a
+# graph can reach everything the Agent can. Self-coding tools stay out of graphs.
+WORKFLOW_TOOL_EXCLUDE = frozenset(agent.SELF_CODING_TOOL_NAMES)
+workflow.register_waypoint_tools(agent.TOOLS, exclude=WORKFLOW_TOOL_EXCLUDE)
+_WORKFLOW_MAX_EVENT_DEPTH = 2   # a graph triggered by an event may cause one more event, not a loop
+_WORKFLOW_EVENT_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="wf-event")
+_LAST_HOST_URL = {"url": f"http://127.0.0.1:{os.environ.get('PORT', '5099')}"}
+
+
+@app.before_request
+def _remember_host_url():
+    # Event-triggered graphs run outside any request; they need the address the app is really
+    # reachable on (the tailnet IP when Tailscale is up), which only a request can tell us.
+    _LAST_HOST_URL["url"] = request.host_url.rstrip("/")
+
+
+def _workflow_python():
+    return str(WORKFLOW_RUN_PYTHON) if WORKFLOW_RUN_PYTHON.is_file() else _runtime_python()
+
+
+def _workflow_env(base_url, payload=None, depth=0):
+    env = dict(os.environ)
+    env["WAYPOINT_API_URL"] = base_url
+    env["WAYPOINT_EVENT_PAYLOAD"] = json.dumps(payload or {}, default=str)
+    env["WAYPOINT_WORKFLOW_DEPTH"] = str(int(depth))
+    env["PYTHONIOENCODING"] = "utf-8"
+    token = _access_token()
+    if token:
+        env["WAYPOINT_API_TOKEN"] = token
+    return env
+
+
+def _workflow_request_depth():
+    try:
+        return int(request.headers.get("X-Waypoint-Workflow-Depth") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+@app.post("/api/workflows/tool")
+def api_workflow_tool():
+    """Run one agent tool for a Blueprint graph (the waypoint_tool() helper in generated code)."""
+    data = request.get_json(force=True) or {}
+    name = str(data.get("tool") or "").strip()
+    tool_input = data.get("input") or {}
+    if not isinstance(tool_input, dict):
+        return jsonify({"error": "input must be a JSON object"}), 400
+    valid = {t["name"] for t in agent.TOOLS} - WORKFLOW_TOOL_EXCLUDE
+    if name not in valid:
+        return jsonify({"error": f"unknown or blocked tool {name!r}"}), 400
+    try:
+        result = agent._execute_tool(name, tool_input, tool_policy="auto")
+    except KeyError as exc:
+        return jsonify({"error": f"{name} needs field {exc.args[0]!r}"}), 400
+    except Exception as exc:
+        return jsonify({"error": f"{name} failed: {exc}"}), 500
+    return jsonify(result if isinstance(result, dict) else {"ok": True, "result": result})
+
+
+def _run_event_workflow(workflow_id, name, code, env, event_type):
+    try:
+        completed = proc_util.run([_workflow_python(), "-c", code], cwd=Path(__file__).parent,
+                                  capture_output=True, text=True, timeout=120, env=env)
+        status = f"exit {completed.returncode}"
+        if completed.returncode:
+            print(f"[workflow] {name} on {event_type} failed: {(completed.stderr or '')[-800:]}", flush=True)
+    except subprocess.TimeoutExpired:
+        status = "timed out"
+    except Exception as exc:
+        status = f"error {exc}"
+    try:
+        db.insert_receipt("blueprint", "event-run", f"{name} on {event_type}: {status}", entity_id=str(workflow_id))
+    except Exception as exc:
+        print(f"[workflow] receipt insert failed: {exc}", flush=True)
+
+
+def _workflows_for_event(event_type, payload):
+    depth, base = 0, _LAST_HOST_URL["url"]
+    if has_request_context():
+        depth = _workflow_request_depth()
+        base = request.host_url.rstrip("/")
+    if depth >= _WORKFLOW_MAX_EVENT_DEPTH:
+        return
+    try:
+        listing = db.list_workflows()
+    except Exception as exc:
+        print(f"[workflow] cannot list workflows for {event_type}: {exc}", flush=True)
+        return
+    for row in listing:
+        try:
+            wf = db.get_workflow(row["id"])
+            graph = json.loads((wf or {}).get("graph_json") or "{}")
+        except Exception:
+            continue
+        for node in graph.get("nodes", []):
+            if node.get("type") != "on_waypoint_event" or event_type not in workflow.workflow_event_types(
+                {"nodes": [node]}
+            ):
+                continue
+            code = workflow.generate_code({**graph, "_entry_id": node.get("id")})
+            env = _workflow_env(base, payload={"event": event_type, **(payload or {})}, depth=depth)
+            _WORKFLOW_EVENT_POOL.submit(_run_event_workflow, row["id"], wf.get("name") or f"#{row['id']}",
+                                        code, env, event_type)
+
+
+rules.add_listener(_workflows_for_event)
+
+
 @app.get("/api/workflows/node-types")
 def api_workflow_node_types():
     return jsonify(workflow.NODE_TYPES)
@@ -1949,11 +2058,13 @@ def api_run_workflow_python(workflow_id):
     # This endpoint intentionally executes user-confirmed local workflow code on the owner's machine.
     try:
         completed = proc_util.run(
-            [_runtime_python() if not WORKFLOW_RUN_PYTHON.is_file() else str(WORKFLOW_RUN_PYTHON), "-c", code],
+            [_workflow_python(), "-c", code],
             cwd=Path(__file__).parent,
             capture_output=True,
             text=True,
             timeout=60,
+            env=_workflow_env(request.host_url.rstrip("/"), payload=data.get("event_payload"),
+                              depth=_workflow_request_depth()),
         )
         stdout = completed.stdout or ""
         result = {

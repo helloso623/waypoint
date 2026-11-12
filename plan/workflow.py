@@ -85,6 +85,17 @@ NODE_TYPES = {
     "add_calendar_event": {"label": "Add Calendar Event", "params": [
         P("title", "string"), P("date", "string"), P("notes", "string"),
     ], "outputs": ["next"], "category": "waypoint"},
+    "on_waypoint_event": {"label": "On Waypoint Event", "params": [P("event", "string", False)],
+                      "outputs": ["next"], "category": "event",
+                      "dataOutputs": [{"port": "payload", "type": "any"}],
+                      "searchKeys": ["event", "trigger", "when", "task created", "task completed", "calendar",
+                                     "note", "idea", "day saved", "daily", "automation", "hook"],
+                      "eventChoices": ["task.created", "task.completed", "calendar.created", "note.created",
+                                       "idea.created", "day.saved", "schedule.daily"]},
+    "waypoint_action": {"label": "Waypoint Action", "params": [P("tool", "string", False), P("input", "any")],
+                      "outputs": ["next"], "category": "waypoint",
+                      "dataOutputs": [{"port": "result", "type": "any"}],
+                      "searchKeys": ["waypoint", "agent tool", "action", "api", "call"]},
     "if":           {"label": "Branch (If)",   "params": [P("condition", "bool")], "outputs": ["true", "false"], "category": "flow",
                      "searchKeys": ["if", "else", "elif", "branch", "condition", "endif", "true", "false"]},
     "exec_gate":    {"label": "Execution Gate", "params": [P("open", "bool")], "outputs": ["pass"], "category": "flow",
@@ -628,41 +639,42 @@ def _emit(node, level, graph=None, nodes=None, cache=None, fn_name=None):
             f'{_indent(level)}with open({path}, encoding="utf-8") as f:',
             f'{_indent(level)}    f.write({p.get("content", "")})',
         ]
+    # Waypoint nodes all go through waypoint_call() (see WAYPOINT_PRELUDE): it targets the address
+    # the app is really listening on (WAYPOINT_API_URL -- the tailnet IP when Tailscale is up, where
+    # the old hard-coded 127.0.0.1 had nothing listening), sends the access token, parses JSON, and
+    # raises on HTTP errors instead of failing silently. The old call_planner_api emitted the
+    # endpoint expression *inside* the URL string ("http://127.0.0.1:5099'/api/tasks'").
     if t == "call_planner_api":
-        return [
-            f'{_indent(level)}import requests',
-            f'{_indent(level)}requests.request({p.get("method", "GET")}, "{_WAYPOINT_API}{p.get("endpoint", "/")}", '
-            f'json={p.get("body") or "None"})',
-        ]
+        return [f'{_indent(level)}waypoint_call({p.get("method") or repr("GET")}, {p.get("endpoint") or repr("/")}, '
+                f'{p.get("body") or "None"})']
     if t == "send_discord":
-        return [
-            f'{_indent(level)}import requests',
-            f'{_indent(level)}requests.post("{_WAYPOINT_API}/api/notify/discord", json={{"message": {p.get("message", "")}}})',
-        ]
-    if t == "get_tasks":
+        return [f'{_indent(level)}waypoint_call("POST", "/api/notify/discord", {{"message": {p.get("message") or repr("")}}})']
+    if t in ("get_tasks", "get_days", "get_links"):
         return []
     if t == "add_task":
-        return [
-            f'{_indent(level)}import requests',
-            f'{_indent(level)}requests.post("{_WAYPOINT_API}/api/tasks", json={{"title": {p.get("title", "")}, "notes": {p.get("notes", "")}}})',
-        ]
-    if t == "get_days":
-        return []
+        return [f'{_indent(level)}waypoint_call("POST", "/api/tasks", {{"title": {p.get("title") or repr("")}, '
+                f'"notes": {p.get("notes") or repr("")}}})']
     if t == "add_note":
-        pid = p.get("project_id", "1")
-        return [
-            f'{_indent(level)}import requests',
-            f'{_indent(level)}requests.post("{_WAYPOINT_API}/api/projects/{pid}/notes", '
-            f'json={{"title": {p.get("title", "")}, "body": {p.get("body", "")}}})',
-        ]
-    if t == "get_links":
-        return []
+        pid = p.get("project_id") or "1"
+        return [f'{_indent(level)}waypoint_call("POST", "/api/projects/" + str(int({pid})) + "/notes", '
+                f'{{"title": {p.get("title") or repr("")}, "body": {p.get("body") or repr("")}}})']
     if t == "add_calendar_event":
-        return [
-            f'{_indent(level)}import requests',
-            f'{_indent(level)}requests.post("{_WAYPOINT_API}/api/calendar", json={{"title": {p.get("title", "")}, '
-            f'"date": {p.get("date", "")}, "notes": {p.get("notes", "")}}})',
-        ]
+        return [f'{_indent(level)}waypoint_call("POST", "/api/calendar", {{"title": {p.get("title") or repr("")}, '
+                f'"date": {p.get("date") or repr("")}, "notes": {p.get("notes") or repr("")}}})']
+    if t == "waypoint_action" or t.startswith(WP_TOOL_PREFIX):
+        var = _wp_result_var(node)
+        if t == "waypoint_action":
+            tool = str((node.get("params") or {}).get("tool") or "").strip().strip("'\"")
+            payload = _wp_value(graph, nodes, node, "input", "any", cache) or "None"
+        else:
+            tool = t[len(WP_TOOL_PREFIX):]
+            fields = []
+            for prm in NODE_TYPES.get(t, {}).get("params", []):
+                value = _wp_value(graph, nodes, node, prm["name"], prm.get("type", "string"), cache)
+                if value is not None:
+                    fields.append(f"{prm['name']!r}: {value}")
+            payload = "{" + ", ".join(fields) + "}"
+        return [f'{_indent(level)}{var} = waypoint_tool({tool!r}, {payload})']
     if t == "custom":
         code = _dedent_custom_code(p.get("code", "pass"))
         return [f'{_indent(level)}{line}' for line in code.splitlines()] or [f'{_indent(level)}pass']
@@ -935,7 +947,8 @@ def _data_out_expr(graph, nodes, node_id, from_port, cache):
         port = from_port if from_port in data_outs else "result"
         if port not in data_outs and t not in pure_data_types and t not in (
             "http_request", "read_text_file", "get_tasks", "get_days", "get_links",
-        ):
+            "waypoint_action", "on_waypoint_event",
+        ) and not t.startswith(WP_TOOL_PREFIX):
             return "None"
         p = _resolved_params(graph, nodes, node, cache)
         if t in ("add", "subtract", "multiply", "divide", "modulo"):
@@ -1019,11 +1032,15 @@ def _data_out_expr(graph, nodes, node_id, from_port, cache):
             else:
                 expr = req
         elif t == "get_tasks":
-            expr = f"requests.get('{_WAYPOINT_API}/api/tasks').json()"
+            expr = 'waypoint_call("GET", "/api/tasks")'
         elif t == "get_days":
-            expr = f"requests.get('{_WAYPOINT_API}/api/days', params={{'limit': {p.get('limit', '30')}}}).json()"
+            expr = f'waypoint_call("GET", "/api/days?limit=" + str(int({p.get("limit") or 30})))'
         elif t == "get_links":
-            expr = f"requests.get('{_WAYPOINT_API}/api/links').json()"
+            expr = 'waypoint_call("GET", "/api/links")'
+        elif t == "waypoint_action" or t.startswith(WP_TOOL_PREFIX):
+            expr = _wp_result_var(node)
+        elif t == "on_waypoint_event":
+            expr = "WAYPOINT_EVENT_PAYLOAD"
         else:
             expr = "None"
         cache[cache_key] = expr
@@ -2076,7 +2093,10 @@ def generate_code(graph):
             continue
         edges_out.setdefault(e["from"], {})[e.get("fromPort", "next")] = e["to"]
 
-    start = next((n for n in graph.get("nodes", []) if n["type"] in ("start", "keyboard_event")), None)
+    entry_id = graph.get("_entry_id")
+    start = nodes.get(entry_id) if entry_id in nodes else None
+    if start is None:
+        start = next((n for n in graph.get("nodes", []) if n["type"] in ENTRY_NODE_TYPES), None)
     sections = {"imports": [], "state": [], "functions": [], "main": []}
 
     variables = [
@@ -2119,7 +2139,7 @@ def generate_code(graph):
                 main_lines.append(f"{_indent(level)}# {lbl}")
             t = node["type"]
 
-            if t in ("start", "keyboard_event"):
+            if t in ENTRY_NODE_TYPES:
                 node_id = edges_out.get(node_id, {}).get("next")
                 continue
 
@@ -2201,6 +2221,8 @@ def generate_code(graph):
     if not any(l.strip() and not l.strip().startswith("#") for l in main_lines):
         main_lines.append("pass")
     sections["main"] = main_lines
+    if _uses_waypoint(sections):
+        sections["state"] = WAYPOINT_PRELUDE.splitlines() + sections["state"]
     imports, state = _extract_imports(sections["state"])
     sections["imports"].extend(imports)
     sections["state"] = state
@@ -3151,3 +3173,147 @@ def markdown_to_graph(text):
         graph["meta"].setdefault("description", front["description"])
 
     return graph
+
+
+# --- Waypoint integration: every agent tool as a node, event triggers, shared HTTP helper --------
+
+WP_TOOL_PREFIX = "wp_tool__"
+ENTRY_NODE_TYPES = ("start", "keyboard_event", "on_waypoint_event")
+
+# Injected into generated code only when a Waypoint node is used. The graph runs in a subprocess,
+# so it reaches the app over HTTP; the runner passes WAYPOINT_API_URL / WAYPOINT_API_TOKEN /
+# WAYPOINT_EVENT_PAYLOAD / WAYPOINT_WORKFLOW_DEPTH.
+WAYPOINT_PRELUDE = '''import json
+import os
+import requests
+WAYPOINT_URL = os.environ.get("WAYPOINT_API_URL", "http://127.0.0.1:5099").rstrip("/")
+WAYPOINT_HEADERS = {"X-Waypoint-Workflow-Depth": str(int(os.environ.get("WAYPOINT_WORKFLOW_DEPTH", "0") or 0) + 1)}
+if os.environ.get("WAYPOINT_API_TOKEN"):
+    WAYPOINT_HEADERS["Authorization"] = "Bearer " + os.environ["WAYPOINT_API_TOKEN"]
+WAYPOINT_EVENT_PAYLOAD = json.loads(os.environ.get("WAYPOINT_EVENT_PAYLOAD") or "{}")
+
+
+def waypoint_call(method, path, body=None):
+    """Call the running Waypoint app. Raises with the server's message on any HTTP error."""
+    if isinstance(body, str):
+        body = json.loads(body) if body.strip() else None
+    resp = requests.request(str(method).upper(), WAYPOINT_URL + "/" + str(path).lstrip("/"),
+                            json=body, headers=WAYPOINT_HEADERS, timeout=120)
+    try:
+        data = resp.json()
+    except ValueError:
+        data = resp.text
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Waypoint {method} {path} failed ({resp.status_code}): {data}")
+    return data
+
+
+def waypoint_tool(tool, tool_input=None):
+    """Run one of Waypoint's agent tools (same code path as the in-app Agent)."""
+    if isinstance(tool_input, str):
+        tool_input = json.loads(tool_input) if tool_input.strip() else {}
+    clean = {k: v for k, v in (tool_input or {}).items() if v is not None and v != ""}
+    result = waypoint_call("POST", "/api/workflows/tool", {"tool": tool, "input": clean})
+    if isinstance(result, dict) and result.get("error"):
+        raise RuntimeError(f"{tool}: {result['error']}")
+    return result
+'''
+
+
+def _uses_waypoint(sections):
+    return any(
+        ("waypoint_call(" in ln or "waypoint_tool(" in ln or "WAYPOINT_EVENT_PAYLOAD" in ln)
+        for key in ("functions", "main", "state", "events")
+        for ln in (sections.get(key) or [])
+    )
+
+
+def _wp_result_var(node):
+    return "wp_" + re.sub(r"\W", "_", str(node.get("id") or "node")) + "_result"
+
+
+def _node_param_names(node_type):
+    return [prm["name"] for prm in NODE_TYPES.get(node_type, {}).get("params", [])]
+
+
+_SCHEMA_TYPES = {"string": "string", "integer": "int", "number": "float", "boolean": "bool",
+                 "array": "list", "object": "any"}
+
+
+def register_waypoint_tools(tools, exclude=()):
+    """Add one palette node per agent tool ("WP: Add Contact", ...), pins from its JSON schema.
+
+    Called by app.py with agent.TOOLS so the node editor can reach everything the Agent can.
+    Returns the number of node types registered.
+    """
+    count = 0
+    for tool in tools or []:
+        name = tool.get("name")
+        if not name or name in exclude:
+            continue
+        schema = tool.get("input_schema") or {}
+        props = schema.get("properties") or {}
+        required = set(schema.get("required") or [])
+        params = []
+        for pname, pdef in props.items():
+            if not str(pname).isidentifier():
+                continue
+            ptype = _SCHEMA_TYPES.get((pdef or {}).get("type"), "any")
+            params.append({"name": pname, "type": ptype, "wire": True, "required": pname in required})
+        NODE_TYPES[WP_TOOL_PREFIX + name] = {
+            "label": "WP: " + name.replace("_", " ").title(),
+            "params": params,
+            "outputs": ["next"],
+            "category": "waypoint",
+            "dataOutputs": [{"port": "result", "type": "any"}],
+            "description": (tool.get("description") or "")[:300],
+            "searchKeys": [name, name.replace("_", " "), "waypoint"],
+            "visual": dict(_CATEGORY_VISUAL["waypoint"]),
+        }
+        count += 1
+    return count
+
+
+def workflow_event_types(graph):
+    """Event names this graph's On Waypoint Event nodes listen for."""
+    out = set()
+    for node in (graph or {}).get("nodes", []):
+        if node.get("type") == "on_waypoint_event" and not _is_disabled(node):
+            event = str((node.get("params") or {}).get("event") or "").strip().strip("'\"")
+            if event:
+                out.add(event)
+    return out
+
+
+def _wp_value(graph, nodes, node, name, typ, cache):
+    """Code for one Waypoint-node field: the wired expression, else the typed text as a plain
+    value (not as Python source, which is how the generic nodes read their fields), else None
+    when the field was left empty so the tool's own default applies."""
+    if graph is not None and nodes is not None:
+        wired = _data_in_value(graph, nodes, node["id"], name, cache if cache is not None else {})
+        if wired is not None:
+            return wired
+    raw = (node.get("params") or {}).get(name)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if not isinstance(raw, str):
+        return repr(raw)
+    text = raw.strip()
+    if typ == "int":
+        try:
+            return repr(int(text))
+        except ValueError:
+            return repr(text)
+    if typ == "float":
+        try:
+            return repr(float(text))
+        except ValueError:
+            return repr(text)
+    if typ == "bool":
+        return "True" if text.lower() in ("true", "1", "yes", "on") else "False"
+    if typ in ("list", "any"):
+        try:
+            return repr(json.loads(text))
+        except ValueError:
+            return repr(text)
+    return repr(raw)

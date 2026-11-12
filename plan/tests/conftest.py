@@ -30,3 +30,33 @@ def _cleanup_closing_db(self):
 
 
 _tempfile.TemporaryDirectory.cleanup = _cleanup_closing_db
+
+
+# Several tests point the app at a temp DB (PLANNER_DB_PATH / WAYPOINT_DATA_DIR + reload(db))
+# and never point it back. That only "worked" while Windows refused to delete the locked temp
+# dir; once cleanup succeeds, every later test would open a DB in a deleted folder. Restore the
+# DB location after each test so tests cannot leak it into each other.
+import sys as _sys
+
+import pytest as _pytest
+
+_DB_ENV_KEYS = ("PLANNER_DB_PATH", "WAYPOINT_DATA_DIR")
+
+
+@_pytest.fixture(autouse=True)
+def _restore_db_location():
+    saved_env = {k: os.environ.get(k) for k in _DB_ENV_KEYS}
+    db_mod = _sys.modules.get("db")
+    saved_path = getattr(db_mod, "DB_PATH", None) if db_mod else None
+    yield
+    for key, value in saved_env.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+    db_mod = _sys.modules.get("db")
+    if db_mod is not None:
+        if hasattr(db_mod, "close_thread_connection"):
+            db_mod.close_thread_connection()
+        if saved_path is not None:
+            db_mod.DB_PATH = saved_path
