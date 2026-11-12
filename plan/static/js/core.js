@@ -1,6 +1,6 @@
 const NAV_GROUPS = [
   { label: null, tabs: ["Agent", "Hub"] },
-  { label: "Plan", tabs: ["Today", "Tasks", "Goals", "Calendar", "Events", "Trends"] },
+  { label: "Plan", tabs: ["Today", "Tasks", "Goals", "Calendar", "Events", "Trends", "Screen"] },
   { label: "Capture", tabs: ["Ideas", "Skills", "Problems", "Thinking", "Funny", "Essays", "Repository"] },
   { label: "Work", tabs: ["Projects", "Competitions", "Code", "Obsidian", "Classes"] },
   { label: "Play", tabs: ["Practice", "Parallel"] },
@@ -144,7 +144,7 @@ function wireWorkspaceSubnavRail(root = document) {
 // way back to them without going via Home.
 function plannerRailTabs() {
   const app = WORKSPACE_APPS.find(a => a.id === "planner");
-  return (app && app.tabs) || ["Today", "Tasks", "Goals", "Calendar", "Events", "Paint", "Trends"];
+  return (app && app.tabs) || ["Today", "Tasks", "Goals", "Calendar", "Events", "Paint", "Trends", "Screen"];
 }
 
 function replacePlannerModeChipsWithSubnav(html) {
@@ -225,6 +225,7 @@ const PAGE_INTENTS = {
   Calendar: { title: "Coordinate commitments before they surprise you", primary: "Edit", loss: "Time blocks editable, syncable, and visible before they become crises.", actions: ["Import", "Edit", "Sync"] },
   Events: { title: "Separate signal events from noise", primary: "Scan", loss: "Useful meetings linked to plan; noise ignorable without guilt.", actions: ["Scan", "Track", "Follow up"] },
   Trends: { title: "Close the loop on how you actually live", primary: "Interpret", loss: "Correlations, moving averages, and anomalies become planning adjustments.", actions: ["Compare", "Smooth", "Interpret"] },
+  Screen: { title: "See where your hours actually go", primary: "Review", loss: "Local Screenpipe captures become an honest log, hour auto-fill, and answers about lost time.", actions: ["Review", "Auto-fill", "Ask"] },
   Ideas: { title: "Map raw possibility without premature cleanup", primary: "Capture", loss: "Capture fast; similarity and project potential emerge later.", actions: ["Capture", "Map", "Promote"] },
   Skills: { title: "Model ability as terrain, not checklists", primary: "Add", loss: "Track growth and adjacent transfer — not flat completion ticks.", actions: ["Add", "Reorder", "Inspect"] },
   Problems: { title: "Analyze constraints before solutions", primary: "Frame", loss: "Problems, candidate solutions, weaknesses, and advantages stay visible together.", actions: ["Frame", "Compare", "Resolve"] },
@@ -250,7 +251,7 @@ const PAGE_INTENTS = {
 const WORKSPACE_APPS = [
   { id: "agent", name: "Agent", glyph: "&#129302;", workspace: "agent", defaultTab: "Agent", tabs: ["Agent"], badgeTab: "Agent", intention: "Command the system in language — describe outcomes, review staged actions, approve execution." },
   { id: "hub", name: "Hub", glyph: "&#128204;", workspace: "agent", defaultTab: "Hub", tabs: ["Hub"], intention: "Your command deck — save links for later, pin your apps and sites, glance at today." },
-  { id: "planner", name: "Planner", glyph: "&#128197;", workspace: "plan", defaultTab: "Today", tabs: ["Today", "Tasks", "Goals", "Calendar", "Events", "Paint", "Trends"], badgeKey: "plannerOverdue", intention: "Calendar command center — make today legible hour by hour, honest and editable." },
+  { id: "planner", name: "Planner", glyph: "&#128197;", workspace: "plan", defaultTab: "Today", tabs: ["Today", "Tasks", "Goals", "Calendar", "Events", "Paint", "Trends", "Screen"], badgeKey: "plannerOverdue", intention: "Calendar command center — make today legible hour by hour, honest and editable." },
   { id: "capture", name: "Capture", glyph: "&#128161;", workspace: "capture", defaultTab: "Ideas", tabs: ["Ideas", "Skills", "Problems", "Thinking", "Funny", "Essays", "Repository"], subtitle: "Ideas · File dump", intention: "Fast capture — ideas, skills, problems, essays, and a file dump the Agent can search." },
   { id: "studio", name: "Studio", glyph: "&#128736;&#65039;", workspace: "build", defaultTab: "Projects", tabs: ["Projects", "Competitions", "Code", "Obsidian", "Classes"], subtitle: "Projects · Code · Notes · Classes", intention: "Ship projects, track competitions, code with human-approved execution, and keep learning next to the work it supports." },
   { id: "blueprint", name: "Blueprint", glyph: "&#11041;", workspace: "build", action: "automation-studio", tabs: [], intention: "Unreal-style graph — wire logic as nodes, variables, and execution flow you can see and edit.", statsKey: "blueprint" },
@@ -330,7 +331,7 @@ window.applyGameFeatureChrome = applyGameFeatureChrome;
 
 const TAB_WORKSPACE = {
   Agent: "agent", Hub: "agent",
-  Today: "plan", Tasks: "plan", Goals: "plan", Calendar: "plan", Events: "plan", Paint: "plan", Trends: "plan",
+  Today: "plan", Tasks: "plan", Goals: "plan", Calendar: "plan", Events: "plan", Paint: "plan", Trends: "plan", Screen: "plan",
   Ideas: "capture", Skills: "capture", Problems: "capture", Thinking: "capture", Funny: "capture", Essays: "capture", Repository: "capture",
   Projects: "build", Competitions: "build", Code: "build", Obsidian: "build", Classes: "build",
   Practice: "play", Parallel: "play",
@@ -2753,6 +2754,7 @@ async function renderTabBody() {
   else if (ACTIVE_TAB === "Goals") return await renderGoals();
   else if (ACTIVE_TAB === "Calendar") return await renderCalendar();
   else if (ACTIVE_TAB === "Trends") return await renderTrends();
+  else if (ACTIVE_TAB === "Screen") return await renderScreen();
   else if (ACTIVE_TAB === "Tasks") return await renderTasks();
   else if (ACTIVE_TAB === "Ideas") return await renderIdeas();
   else if (ACTIVE_TAB === "Repository") return await renderRepository();
@@ -2834,7 +2836,7 @@ async function render() {
   }
   setMainBusy(true);
   const intentHtml = ACTIVE_TAB === "Home" ? "" : pageIntentHtml(ACTIVE_TAB);
-  const planChrome = ["Today", "Tasks", "Goals", "Calendar", "Events", "Paint", "Trends"].includes(ACTIVE_TAB);
+  const planChrome = ["Today", "Tasks", "Goals", "Calendar", "Events", "Paint", "Trends", "Screen"].includes(ACTIVE_TAB);
   const travelHtml = planChrome ? "" : renderFastTravelSwitcher();
   let bodyHtml;
   try {

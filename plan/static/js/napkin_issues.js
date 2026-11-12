@@ -62,7 +62,7 @@
 
   const TAB_EMOJI = {
     Today: "☀️", Tasks: "✅", Goals: "🚩", Calendar: "📅", Events: "🎟️",
-    Paint: "🖌️", Trends: "📈", Ideas: "💡", Skills: "📘", Problems: "⚠️",
+    Paint: "🖌️", Trends: "📈", Screen: "🖥️", Ideas: "💡", Skills: "📘", Problems: "⚠️",
     Thinking: "💭", Funny: "😄", Essays: "📄", Repository: "📦", Projects: "🧊",
     Competitions: "🏅", Code: "</>", Obsidian: "📓", Classes: "🎓", Practice: "🎯",
     Parallel: "🌌", Contacts: "📇", Team: "🤝", Customers: "⭐", Settings: "⚙️",
@@ -105,7 +105,7 @@
 
   const TAB_ICONS = {
     Today: "sun", Tasks: "check", Goals: "flag", Calendar: "cal", Events: "ticket",
-    Paint: "brush", Trends: "spark", Ideas: "idea", Skills: "book", Problems: "alert",
+    Paint: "brush", Trends: "spark", Screen: "spark", Ideas: "idea", Skills: "book", Problems: "alert",
     Thinking: "think", Funny: "smile", Essays: "page", Repository: "box", Projects: "cube",
     Competitions: "medal", Code: "code", Obsidian: "vault", Classes: "cap", Practice: "target",
     Parallel: "orbit", Contacts: "card", Team: "cards", Customers: "star", Settings: "cog",

@@ -37,10 +37,27 @@ class _ConnProxy:
         return getattr(self._conn, name)
 
 
+def close_thread_connection():
+    """Close this thread's cached connection (tests on Windows must, before deleting the DB)."""
+    cached = getattr(_tls, "conn", None)
+    _tls.conn = None
+    _tls.path = None
+    if cached is not None:
+        try:
+            cached.close()
+        except sqlite3.Error:
+            pass
+
+
 def get_conn():
     path = str(DB_PATH)
     cached = getattr(_tls, "conn", None)
     cached_path = getattr(_tls, "path", None)
+    if cached is not None and cached_path != path:
+        # DB_PATH changed (tests, data-dir switch): drop the handle to the old file instead of
+        # leaking it -- an open handle keeps the old file locked on Windows.
+        close_thread_connection()
+        cached = None
     if cached is not None and cached_path == path:
         try:
             cached.execute("SELECT 1")

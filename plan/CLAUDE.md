@@ -13,6 +13,9 @@ frontend. Single-user app that runs locally on its owner's machine.
 - `practice_games.py` — Practice-tab minigames (local generators + AI-game registry)
 - `code_backends.py` — Code-tab routing (claude/openai/ollama)
 - `backup.py` — project snapshots; also enforces self-coding path restrictions
+- `screen_activity.py` — read-only bridge to the local Screenpipe DB (`~/.screenpipe/db.sqlite`,
+  override `SCREENPIPE_DB_PATH`): Screen tab (`static/js/screen.js`), `/api/screen/*`, hour-grid
+  auto-fill (empty hours only), agent tools `screen_time_*`, and the companion's time-question context
 - Living roadmap + session log: `obsidian_vault/Project Plan.md`. User's raw feature queue:
   `settings.claude_notes` in planner.db (read it at session start; messy freeform, needs triage)
 - `NAPKIN.md` — the user's quick-capture backlog, written automatically from the app's Napkin

@@ -2558,7 +2558,7 @@ function plnGetViewYm() {
   return PLN_CAL.viewYm || plnYmFromDate(CURRENT_DATE);
 }
 
-const PLN_MODE_TABS = ["Today", "Tasks", "Goals", "Calendar", "Events", "Paint", "Trends"];
+const PLN_MODE_TABS = ["Today", "Tasks", "Goals", "Calendar", "Events", "Paint", "Trends", "Screen"];
 
 function buildPlannerModeChips() {
   const chips = PLN_MODE_TABS.map(t => {

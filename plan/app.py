@@ -79,6 +79,8 @@ import repository
 import rules
 import scheduler
 import school_sync
+import screen_activity
+import voice_transcribe
 import workflow
 from categories import METRICS
 
@@ -987,6 +989,127 @@ def api_trends_hours_history():
         entry = by_date.setdefault(row["date"], {"date": row["date"], "counts": {}})
         entry["counts"][row["category"]] = row["hours"]
     return jsonify([by_date[d] for d in sorted(by_date)])
+
+
+# --- Screen tab (read-only Screenpipe bridge) ----------------------------
+
+def _screen_call(fn, *args, **kwargs):
+    """Run a screen_activity reader with uniform errors: 400 bad input, 503 unavailable."""
+    if not screen_activity.enabled():
+        return jsonify({"error": "Screen tracking is turned off in Waypoint.", "disabled": True}), 503
+    if not screen_activity.db_path().is_file():
+        return jsonify({"error": "Screenpipe database not found.", "status": screen_activity.status()}), 503
+    try:
+        return jsonify(fn(*args, **kwargs))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:  # sqlite busy/corrupt, unexpected schema change in Screenpipe
+        return jsonify({"error": f"Could not read screen activity: {exc}"}), 503
+
+
+@app.get("/api/screen/status")
+def api_screen_status():
+    info = screen_activity.status()
+    settings = db.get_settings()
+    info["rules"] = settings.get(screen_activity.SETTINGS_RULES_KEY) or "[]"
+    info["default_rules"] = screen_activity.DEFAULT_RULES
+    return jsonify(info)
+
+
+@app.post("/api/screen/settings")
+def api_screen_settings():
+    data = request.get_json(force=True) or {}
+    updates = {}
+    if "enabled" in data:
+        updates[screen_activity.SETTINGS_ENABLED_KEY] = "true" if data.get("enabled") else "false"
+    if "rules" in data:
+        rules = data.get("rules")
+        if isinstance(rules, str):
+            try:
+                rules = json.loads(rules or "[]")
+            except ValueError:
+                return jsonify({"error": "rules must be a JSON list"}), 400
+        if not isinstance(rules, list):
+            return jsonify({"error": "rules must be a list of {match, category}"}), 400
+        clean = []
+        for rule in rules:
+            if not isinstance(rule, dict) or not rule.get("match") or not rule.get("category"):
+                return jsonify({"error": "each rule needs a match pattern and a category"}), 400
+            try:
+                re.compile(str(rule["match"]))
+            except re.error as exc:
+                return jsonify({"error": f"bad pattern {rule['match']!r}: {exc}"}), 400
+            clean.append({"match": str(rule["match"])[:300], "category": str(rule["category"])[:60]})
+        updates[screen_activity.SETTINGS_RULES_KEY] = json.dumps(clean)
+    if updates:
+        db.save_settings(updates)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/screen/summary")
+def api_screen_summary():
+    return _screen_call(screen_activity.summary, request.args.get("start"), request.args.get("end"))
+
+
+@app.get("/api/screen/log")
+def api_screen_log():
+    return _screen_call(
+        screen_activity.sessions,
+        request.args.get("start") or request.args.get("date"),
+        request.args.get("end") or request.args.get("date"),
+        min_seconds=request.args.get("min_seconds", 0, type=int),
+        query=(request.args.get("q") or "").strip() or None,
+        limit=min(request.args.get("limit", 1500, type=int), 5000),
+    )
+
+
+@app.get("/api/screen/time-spent")
+def api_screen_time_spent():
+    return _screen_call(
+        screen_activity.time_spent,
+        request.args.get("q"),
+        request.args.get("start"),
+        request.args.get("end"),
+        days=request.args.get("days", type=int),
+    )
+
+
+@app.post("/api/screen/autofill")
+def api_screen_autofill():
+    data = request.get_json(force=True) or {}
+    return _screen_call(screen_activity.autofill_hours, data.get("date"), apply=bool(data.get("apply")))
+
+
+# --- Voice input (every mic button; WebView2 has no working SpeechRecognition) ----
+
+@app.get("/api/voice/status")
+def api_voice_status():
+    return jsonify(voice_transcribe.status())
+
+
+@app.post("/api/voice/warm")
+def api_voice_warm():
+    voice_transcribe.warm(quick=bool((request.get_json(silent=True) or {}).get("quick")))
+    return jsonify({"ok": True})
+
+
+@app.post("/api/voice/transcribe")
+def api_voice_transcribe():
+    upload = request.files.get("audio")
+    if upload is None:
+        return jsonify({"error": "send the recording as multipart field 'audio'"}), 400
+    data = upload.read()
+    quick = request.form.get("quick") in ("1", "true", "yes")
+    try:
+        result = voice_transcribe.transcribe(
+            data, filename=upload.filename or "speech.webm",
+            language=request.form.get("lang"), quick=quick,
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"transcription failed: {exc}"}), 503
+    return jsonify(result)
 
 
 # --- Goals tab ---------------------------------------------------------
@@ -4360,9 +4483,13 @@ def api_companion_chat():
             refresh = agent._waypoint_capabilities_refresh()
         except Exception:
             refresh = "You are Waypoint's page companion."
+        # Time questions ("how long did I spend on X", "where am I losing time") get the local
+        # Screenpipe summary; every other message sends no screen data at all.
+        screen_block = screen_activity.chat_context(raw_message)
         prompt = (
             f"{history}"
             f"{memory_prefix}"
+            f"{screen_block}"
             f"{refresh}\n\n"
             "You are the Waypoint page companion: concise, helpful, scoped to the user's current tab. "
             "This turn has no tools (fast route) — answer directly. "

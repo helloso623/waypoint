@@ -7385,3 +7385,23 @@ html[data-napkin-density="roomy"] .napkin-entry { padding: 16px 14px; }
 .wp-time-game-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .settings-ai-failure { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; font-size: 12px; }
 .tsk-bar-visible { min-height: 48px; }
+
+
+/* Agent chat pane height comes from misc.js fitAgentPanes() (--agent-pane-h) so the composer
+   stays on screen at any window size; the message log scrolls inside the pane. Placed last and
+   !important because html.device-phone and the <=1180px stack both reset it to height:auto. */
+.agent-workspace .agent-pane-chat { height: var(--agent-pane-h, 65vh) !important; min-height: 0 !important; }
+.agent-workspace .agent-pane-chat #agent-log { min-height: 0; overflow-y: auto; }
+.agent-workspace .agent-pane-chat .agc-input-zone { flex-shrink: 0; }
+@media (min-width: 1181px) {
+  .agent-workspace .agent-pane-activity { height: var(--agent-pane-h, 65vh); }
+}
+@media (max-width: 1180px) {
+  .agent-workspace .agent-pane-activity { max-height: var(--agent-pane-h, 70vh); overflow-y: auto; }
+}
+/* Nothing at the end of any page should sit under the fixed bottom-corner buttons. */
+#main { padding-bottom: 88px; }
+/* The fixed right-hand button column (+, companion launcher) is ~64px wide; keep Send clear of it. */
+@media (min-width: 601px) {
+  .agent-workspace .agent-pane-chat .agc-input-zone { margin-right: 48px; }
+}

@@ -3613,7 +3613,7 @@ function initSelectionCapture() {
   if (window.__waypointSelectionCapture) return;
   window.__waypointSelectionCapture = true;
   ensureNapkinStyles();
-  const plannerTabs = new Set(["Today", "Tasks", "Goals", "Calendar", "Events", "Trends"]);
+  const plannerTabs = new Set(["Today", "Tasks", "Goals", "Calendar", "Events", "Trends", "Screen"]);
   let popup = null;
 
   const dismiss = () => {
@@ -4342,11 +4342,43 @@ function syncAgentWorkspaceColumns() {
   queueMicrotask(() => { delete ws.dataset.agentColSyncing; });
 }
 
+// Size the Agent chat pane to the window so the composer is always reachable. The old fixed
+// `height: 65vh` ignored the ~330px of header above the pane (composer cut off at 1280x860),
+// and under 1180px the pane was `height: auto`, so every message stretched the page and the
+// composer ended up thousands of pixels down. BOTTOM_RESERVE keeps it clear of the fixed
+// bottom-corner buttons (dock, Arcade, +, companion launcher).
+const AGENT_PANE_BOTTOM_RESERVE = 84;
+
+function fitAgentPanes(revealComposer = false) {
+  const ws = document.getElementById("agent-workspace");
+  const chat = ws && ws.querySelector(".agent-pane-chat");
+  if (!chat) return;
+  const vh = window.innerHeight;
+  const hud = document.querySelector(".top-hud");
+  const hudPos = hud ? getComputedStyle(hud).position : "";
+  const hudH = hud && (hudPos === "fixed" || hudPos === "sticky") ? hud.getBoundingClientRect().height : 0;
+  const docTop = chat.getBoundingClientRect().top + window.scrollY;
+  const maxH = vh - hudH - AGENT_PANE_BOTTOM_RESERVE - 8;     // whole pane fits on screen once scrolled to
+  const fromTop = vh - docTop - AGENT_PANE_BOTTOM_RESERVE;     // fits without any scrolling
+  const h = Math.max(280, Math.round(Math.max(Math.min(fromTop, maxH), Math.min(420, maxH))));
+  if (ws.style.getPropertyValue("--agent-pane-h") !== h + "px") ws.style.setProperty("--agent-pane-h", h + "px");
+  if (revealComposer) {
+    const input = document.getElementById("agent-input");
+    const r = input && input.getBoundingClientRect();
+    if (r && r.bottom > vh - AGENT_PANE_BOTTOM_RESERVE + 4) {
+      window.scrollBy({ top: r.bottom - (vh - AGENT_PANE_BOTTOM_RESERVE) + 12, behavior: "auto" });
+    }
+  }
+}
+
 function installAgentColumnSync() {
   if (window.__waypointAgentColSync) return;
   window.__waypointAgentColSync = true;
   window.addEventListener("resize", () => {
-    if (typeof ACTIVE_TAB !== "undefined" && ACTIVE_TAB === "Agent") syncAgentWorkspaceColumns();
+    if (typeof ACTIVE_TAB !== "undefined" && ACTIVE_TAB === "Agent") {
+      syncAgentWorkspaceColumns();
+      fitAgentPanes();
+    }
   });
   const obs = new MutationObserver(() => syncAgentWorkspaceColumns());
   const boot = () => {
@@ -4365,6 +4397,10 @@ function wireTab() {
     wireAgent();
     installAgentColumnSync();
     syncAgentWorkspaceColumns();
+    fitAgentPanes();
+    // render() restores the saved scroll position in a setTimeout(0) after wiring, so reveal
+    // the composer just after that (only scrolls if the composer is actually off screen).
+    setTimeout(() => { if (ACTIVE_TAB === "Agent") fitAgentPanes(true); }, 60);
     // Re-observe after Agent DOM remounts
     const ws = document.getElementById("agent-workspace");
     if (ws && window.__waypointAgentColSync) {
@@ -4378,6 +4414,7 @@ function wireTab() {
   else if (ACTIVE_TAB === "Goals") wireGoals();
   else if (ACTIVE_TAB === "Calendar") wireCalendar();
   else if (ACTIVE_TAB === "Trends") wireTrends();
+  else if (ACTIVE_TAB === "Screen") wireScreen();
   else if (ACTIVE_TAB === "Tasks") wireTasks();
   else if (ACTIVE_TAB === "Ideas") wireIdeas();
   else if (ACTIVE_TAB === "Repository") wireRepository();

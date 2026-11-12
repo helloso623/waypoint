@@ -42,6 +42,9 @@
   let recognition = null;
   let listening = false;
   let voiceFinal = "";
+  // voice.js's local recorder delivers the final transcript after stop(), so the review card
+  // must wait for onend instead of showing the half-finished interim text.
+  let reviewPending = false;
   let messages = [];
   let conversations = [];
   let activeConversationId = Number(localStorage.getItem(STORAGE_ACTIVE_CONVERSATION)) || null;
@@ -1781,6 +1784,12 @@
     const stopBtn = document.getElementById("companion-mic-stop");
     if (mic) mic.classList.remove("companion-mic-active");
     if (stopBtn) stopBtn.hidden = true;
+    if (recognition.waypointRecorder) {
+      reviewPending = !!sendAfter;
+      if (mic) mic.classList.add("companion-mic-busy");
+      try { recognition.stop(); } catch (_) { /* ignore */ }
+      return;
+    }
     try { recognition.stop(); } catch (_) { /* ignore */ }
     const input = document.getElementById("companion-input");
     const text = (input?.value.trim() || voiceFinal || "").trim();
@@ -1809,6 +1818,7 @@
 
       recognition.onerror = (ev) => {
         listening = false;
+        if (ev.error === "no-speech") { reviewPending = false; toast("No speech detected", "bad"); return; }
         const mic = document.getElementById("companion-mic");
         const stopBtn = document.getElementById("companion-mic-stop");
         if (mic) mic.classList.remove("companion-mic-active");
@@ -1822,9 +1832,10 @@
       recognition.onend = () => {
         const mic = document.getElementById("companion-mic");
         const stopBtn = document.getElementById("companion-mic-stop");
-        const wasListening = listening;
+        const wasListening = listening || reviewPending;
+        reviewPending = false;
         listening = false;
-        if (mic) mic.classList.remove("companion-mic-active");
+        if (mic) mic.classList.remove("companion-mic-active", "companion-mic-busy");
         if (stopBtn) stopBtn.hidden = true;
         if (wasListening) {
           const input = document.getElementById("companion-input");

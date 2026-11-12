@@ -1,5 +1,5 @@
 (function () {
-  var MAP = { Home: "home", Agent: "agent", Hub: "agent", Today: "plan", Tasks: "plan", Goals: "plan", Calendar: "plan", Events: "plan", Paint: "plan", Trends: "plan", Ideas: "capture", Skills: "capture", Problems: "capture", Thinking: "capture", Funny: "capture", Essays: "capture", Repository: "capture", Projects: "build", Competitions: "build", Code: "build", Obsidian: "build", Classes: "build", Practice: "play", Parallel: "play", Customers: "people", Contacts: "people", Team: "people", About: "system", Settings: "system", Prompts: "system" };
+  var MAP = { Home: "home", Agent: "agent", Hub: "agent", Today: "plan", Tasks: "plan", Goals: "plan", Calendar: "plan", Events: "plan", Paint: "plan", Trends: "plan", Screen: "plan", Ideas: "capture", Skills: "capture", Problems: "capture", Thinking: "capture", Funny: "capture", Essays: "capture", Repository: "capture", Projects: "build", Competitions: "build", Code: "build", Obsidian: "build", Classes: "build", Practice: "play", Parallel: "play", Customers: "people", Contacts: "people", Team: "people", About: "system", Settings: "system", Prompts: "system" };
   function sync() {
     try {
       if (typeof ACTIVE_TAB !== "undefined" && ACTIVE_TAB === "Home") {

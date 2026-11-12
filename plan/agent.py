@@ -979,6 +979,54 @@ TOOLS = [
         "input_schema": {"type": "object", "properties": {}},
     },
     {
+        "name": "screen_time_summary",
+        "description": (
+            "Where the user's screen time went, from the local Screenpipe recorder: totals by app, "
+            "site/window and Waypoint hour category, per-hour profile, context switches, focus blocks "
+            "and 'losing time' insights. Dates are local YYYY-MM-DD, inclusive; defaults to today."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "start_date": {"type": "string"},
+                "end_date": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "screen_time_spent",
+        "description": (
+            "How long the user spent on a specific app, website, document or topic (substring match "
+            "on app name, domain, window title, URL), per day. Example query: 'youtube', 'VS Code', "
+            "'homework_6'. Give days (default 7) or start_date/end_date."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "days": {"type": "integer"},
+                "start_date": {"type": "string"},
+                "end_date": {"type": "string"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "screen_activity_log",
+        "description": (
+            "Chronological log of what was on screen for one local date: sessions with start/end "
+            "time, duration, app, site/window title and category. Use for 'what was I doing at 3pm'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string"},
+                "min_seconds": {"type": "integer"},
+                "limit": {"type": "integer"},
+            },
+        },
+    },
+    {
         "name": "list_projects",
         "description": "List projects with id, name, kind, status, and progress percent.",
         "input_schema": {
@@ -3007,6 +3055,9 @@ def _describe_tool_step(name, tool_input, result=None):
         ),
         "get_overdue_tasks": lambda: "Looked up your overdue tasks",
         "get_todays_plan": lambda: "Loaded today's plan and calendar",
+        "screen_time_summary": lambda: "Checked your screen time",
+        "screen_time_spent": lambda: f'Measured time spent on "{_q("query")}"',
+        "screen_activity_log": lambda: "Read your screen activity log",
         "list_projects": lambda: "Listed your projects",
         "get_recent_ideas": lambda: "Fetched your recent ideas",
         "get_state": lambda: "Loaded a compact data snapshot",
@@ -3935,6 +3986,33 @@ def _execute_tool(name, tool_input, tool_policy="auto"):
         due_today = [_compact_task(t) for t in _open_tasks() if t.get("due_date") == today]
         return {"ok": True, "date": today, "day": day, "events": events, "tasks_due_today": due_today}
 
+    if name in ("screen_time_summary", "screen_time_spent", "screen_activity_log"):
+        import screen_activity
+        if not screen_activity.enabled():
+            return {"error": "screen tracking is turned off in Waypoint (Screen tab)"}
+        if not screen_activity.db_path().is_file():
+            return {"error": "Screenpipe is not installed or its database was not found"}
+        try:
+            if name == "screen_time_summary":
+                res = screen_activity.summary(tool_input.get("start_date"), tool_input.get("end_date"), top=10)
+                res.pop("by_hour", None)  # 24 rows of numbers the model rarely needs; keeps the turn small
+                return {"ok": True, **res}
+            if name == "screen_time_spent":
+                return {"ok": True, **screen_activity.time_spent(
+                    tool_input.get("query"), tool_input.get("start_date"), tool_input.get("end_date"),
+                    days=tool_input.get("days") or (None if tool_input.get("start_date") else 7),
+                )}
+            limit = max(1, min(int(tool_input.get("limit") or 120), 400))
+            log = screen_activity.sessions(
+                tool_input.get("date"), tool_input.get("date"),
+                min_seconds=int(tool_input.get("min_seconds") or 30), limit=limit,
+            )
+            for s in log["sessions"]:
+                s.pop("url", None)  # long tracking URLs waste tokens; domain + title carry the meaning
+            return {"ok": True, **log}
+        except ValueError as exc:
+            return {"error": str(exc)}
+
     if name == "list_projects":
         projects = db.list_projects()
         status = tool_input.get("status")
@@ -4819,6 +4897,7 @@ def _sticky_tool_catalog():
         "add_idea", "update_idea", "add_note", "update_note",
         "add_project", "update_project", "list_projects", "create_situation",
         "get_state", "get_todays_plan", "get_overdue_tasks",
+        "screen_time_summary", "screen_time_spent", "screen_activity_log",
     ]
     ordered = [n for n in priority if n in names]
     ordered.extend(sorted(n for n in names if n not in ordered))
@@ -4859,6 +4938,8 @@ Exact contact tools: list_contacts, add_contact, update_contact — never invent
 A full TOOL CARD with every exact tool name is at the end of this system prompt — re-read it before acting.
 Options you can use when relevant:
 - Data tools (LIVE read+write): tasks, goals, calendar, ideas, notes, projects, contacts/customers, repository
+- Screen time (read-only, from the local Screenpipe recorder): screen_time_summary, screen_time_spent,
+  screen_activity_log — use them for "how long did I spend on X", "where am I losing time", "what was I doing at 3pm"
 - Automations: create/list/enable when→then rules (algorithmic; optional ai_step)
 - Local RAG: local_rag_ask / search / rebuild (Ollama-only, private knowledge)
 - Style paint + hide apps: apply_style_paint, set_hidden_apps

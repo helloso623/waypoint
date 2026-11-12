@@ -96,7 +96,7 @@ def test_phone_atelier_covers_hud_pages_companion_and_loot():
     assert "html.device-phone .fast-travel-switcher { display: none !important; }" in css
     assert "html.device-phone .launch-overlay--active" in css
     core = source("static/js/core.js")
-    assert "const planChrome = [\"Today\", \"Tasks\", \"Goals\", \"Calendar\", \"Events\", \"Trends\"].includes(ACTIVE_TAB);" in core
+    assert "const planChrome = [\"Today\", \"Tasks\", \"Goals\", \"Calendar\", \"Events\", \"Paint\", \"Trends\", \"Screen\"].includes(ACTIVE_TAB);" in core
     assert "function launchAnimEnabled()" in core
     assert "body[data-workspace=\"plan\"] .hud-intention { display: none; }" in css
     today = source("static/js/today.js")

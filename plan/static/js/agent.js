@@ -2742,6 +2742,8 @@ const AGENT_SPEECH = window.SpeechRecognition || window.webkitSpeechRecognition;
 let AGENT_RECOGNITION = null;
 let AGENT_LISTENING = false;
 let AGENT_VOICE_FINAL = "";
+// voice.js's local recorder delivers the final transcript after stop(); review waits for onend.
+let AGENT_REVIEW_PENDING = false;
 
 function agentShowVoiceReview(text) {
   const input = document.getElementById("agent-input");
@@ -2777,6 +2779,12 @@ function agentStopListening(showReview) {
   document.getElementById("agent-mic")?.classList.remove("agc-mic-active");
   const stopBtn = document.getElementById("agent-mic-stop");
   if (stopBtn) stopBtn.hidden = true;
+  if (AGENT_RECOGNITION?.waypointRecorder) {
+    AGENT_REVIEW_PENDING = !!showReview;
+    document.getElementById("agent-mic")?.classList.add("agc-mic-busy");
+    try { AGENT_RECOGNITION.stop(); } catch (_) { /* ignore */ }
+    return;
+  }
   try { AGENT_RECOGNITION?.stop(); } catch (_) { /* ignore */ }
   const input = document.getElementById("agent-input");
   const text = (input?.value.trim() || AGENT_VOICE_FINAL || "").trim();
@@ -2809,15 +2817,17 @@ function agentStartListening() {
     };
     AGENT_RECOGNITION.onerror = ev => {
       AGENT_LISTENING = false;
+      if (ev.error === "no-speech") { AGENT_REVIEW_PENDING = false; showToast("No speech detected", "error"); return; }
       document.getElementById("agent-mic")?.classList.remove("agc-mic-active");
       const stopBtn = document.getElementById("agent-mic-stop");
       if (stopBtn) stopBtn.hidden = true;
       showToast(ev.error === "not-allowed" ? "Microphone permission denied" : `Voice error: ${ev.error}`, "error");
     };
     AGENT_RECOGNITION.onend = () => {
-      const was = AGENT_LISTENING;
+      const was = AGENT_LISTENING || AGENT_REVIEW_PENDING;
+      AGENT_REVIEW_PENDING = false;
       AGENT_LISTENING = false;
-      document.getElementById("agent-mic")?.classList.remove("agc-mic-active");
+      document.getElementById("agent-mic")?.classList.remove("agc-mic-active", "agc-mic-busy");
       const stopBtn = document.getElementById("agent-mic-stop");
       if (stopBtn) stopBtn.hidden = true;
       if (was) {
